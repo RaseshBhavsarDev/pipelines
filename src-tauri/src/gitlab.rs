@@ -1,0 +1,301 @@
+use crate::http;
+use crate::models::*;
+use futures::stream::{self, StreamExt};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct GlProject {
+    id: u64,
+    path_with_namespace: String,
+    web_url: String,
+    default_branch: Option<String>,
+}
+
+#[derive(Deserialize, Clone)]
+struct GlPipeline {
+    id: u64,
+    sha: String,
+    #[serde(rename = "ref")]
+    git_ref: String,
+    status: String,
+    web_url: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct GlPipelineDetail {
+    duration: Option<f64>,
+    started_at: Option<String>,
+    source: Option<String>,
+    user: Option<GlPipelineUser>,
+}
+
+#[derive(Deserialize)]
+struct GlPipelineUser {
+    username: String,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GlCommit {
+    title: Option<String>,
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GlJob {
+    name: String,
+    stage: String,
+}
+
+#[derive(Deserialize)]
+struct GlUser {
+    username: String,
+}
+
+fn state(s: &str) -> State {
+    match s {
+        "success" => "passed",
+        "failed" => "failed",
+        "canceled" | "canceling" => "canceled",
+        "skipped" => "skipped",
+        "manual" => "manual",
+        // running, pending, created, preparing, waiting_for_resource, scheduled, waiting_for_callback
+        _ => "running",
+    }
+}
+
+pub fn normalise_base(base: &str) -> String {
+    let b = base.trim().trim_end_matches('/');
+    let b = if b.is_empty() { "https://gitlab.com" } else { b };
+    if b.starts_with("http://") || b.starts_with("https://") {
+        b.to_string()
+    } else {
+        format!("https://{b}")
+    }
+}
+
+async fn get_json<T: for<'de> Deserialize<'de>>(
+    client: &reqwest::Client,
+    token: &str,
+    url: &str,
+) -> Result<T, String> {
+    http::get_json(client, &http::Auth::GitLab(token), url, false).await
+}
+
+pub async fn whoami(client: &reqwest::Client, base: &str, token: &str) -> Result<String, String> {
+    let u: GlUser = get_json(client, token, &format!("{}/api/v4/user", normalise_base(base))).await?;
+    Ok(u.username)
+}
+
+async fn fetch_project(
+    client: &reqwest::Client,
+    api: &str,
+    token: &str,
+    acct: &Account,
+    me: Option<&str>,
+    p: GlProject,
+) -> Result<(Option<Repo>, u32, u32), String> {
+    let pipes: Vec<GlPipeline> =
+        get_json(client, token, &format!("{api}/projects/{}/pipelines?per_page=100", p.id)).await?;
+    if pipes.is_empty() {
+        return Ok((None, 0, 0));
+    }
+
+    let (mut total, mut passed) = (0u32, 0u32);
+    for pl in &pipes {
+        if within_7d(&pl.created_at) {
+            match state(&pl.status) {
+                "passed" => {
+                    total += 1;
+                    passed += 1
+                }
+                "failed" => total += 1,
+                _ => {}
+            }
+        }
+    }
+
+    let mut order: Vec<String> = vec![];
+    let mut by_ref: std::collections::HashMap<String, Vec<GlPipeline>> = Default::default();
+    for pl in pipes {
+        // Skip merge-request refs like refs/merge-requests/12/head
+        if pl.git_ref.starts_with("refs/") {
+            continue;
+        }
+        if !by_ref.contains_key(&pl.git_ref) {
+            order.push(pl.git_ref.clone());
+        }
+        by_ref.entry(pl.git_ref.clone()).or_default().push(pl);
+    }
+    if let Some(def) = &p.default_branch {
+        if let Some(pos) = order.iter().position(|b| b == def) {
+            let d = order.remove(pos);
+            order.insert(0, d);
+        }
+    }
+    order.truncate(MAX_BRANCHES);
+
+    let mut branches = vec![];
+    for name in order {
+        let list = &by_ref[&name];
+        let latest = &list[0];
+        let status = state(&latest.status);
+
+        let detail: Option<GlPipelineDetail> =
+            get_json(client, token, &format!("{api}/projects/{}/pipelines/{}", p.id, latest.id))
+                .await
+                .ok();
+        let duration = match (&detail, status) {
+            (Some(d), "running") => d
+                .started_at
+                .as_deref()
+                .and_then(|s| secs_between(s, &now_rfc3339())),
+            (Some(d), _) => d.duration.map(|x| x as i64),
+            _ => None,
+        }
+        .or_else(|| secs_between(&latest.created_at, &latest.updated_at));
+
+        let commit: Option<GlCommit> = http::get_json(
+            client,
+            &http::Auth::GitLab(token),
+            &format!("{api}/projects/{}/repository/commits/{}", p.id, latest.sha),
+            true,
+        )
+        .await
+        .ok();
+        let commit_message = commit
+            .and_then(|c| c.title.or(c.message))
+            .map(|m| first_line(&m))
+            .unwrap_or_default();
+
+        let stage = if status == "running" || status == "failed" {
+            let scope = if status == "running" { "running" } else { "failed" };
+            let jobs: Vec<GlJob> = get_json(
+                client,
+                token,
+                &format!("{api}/projects/{}/pipelines/{}/jobs?scope[]={scope}&per_page=20", p.id, latest.id),
+            )
+            .await
+            .unwrap_or_default();
+            jobs.first().map(|j| format!("{} › {}", j.stage, j.name))
+        } else {
+            None
+        };
+
+        let trigger = detail.as_ref().map(|d| {
+            let action = match d.source.as_deref() {
+                Some("schedule") => "scheduled",
+                Some("web") => "manual",
+                Some("merge_request_event") => "PR",
+                Some("api") | Some("trigger") | Some("pipeline") | Some("parent_pipeline") => "API",
+                Some("push") if commit_message.starts_with("Merge branch") || commit_message.starts_with("Merge pull request") => "merged",
+                Some("push") => "pushed",
+                _ => "triggered",
+            };
+            // Scheduled pipelines run as the schedule's owner; show them as "Scheduled".
+            let user = d.user.as_ref().filter(|_| action != "scheduled");
+            Trigger {
+                username: user.map(|u| u.username.clone()),
+                name: user.and_then(|u| u.name.clone()),
+                action,
+                short_sha: short_sha(&latest.sha),
+                is_me: same_user(user.map(|u| u.username.as_str()), me),
+            }
+        });
+
+        let history = list
+            .iter()
+            .take(HISTORY)
+            .rev()
+            .map(|pl| HistoryItem { status: state(&pl.status), url: pl.web_url.clone() })
+            .collect();
+
+        branches.push(Branch {
+            name,
+            status,
+            commit_message,
+            stage,
+            duration_secs: duration,
+            updated_at: latest.updated_at.clone(),
+            url: latest.web_url.clone(),
+            history,
+            trigger,
+        });
+    }
+
+    Ok((
+        Some(Repo {
+            id: format!("gitlab:{}:{}", host_of(api), p.path_with_namespace),
+            name: p.path_with_namespace,
+            provider: "gitlab",
+            account_id: acct.id.clone(),
+            account_label: acct.label.clone(),
+            web_url: p.web_url,
+            default_branch: p.default_branch,
+            branches,
+        }),
+        total,
+        passed,
+    ))
+}
+
+fn host_of(api: &str) -> &str {
+    api.split("://").nth(1).unwrap_or(api).split('/').next().unwrap_or(api)
+}
+
+pub async fn fetch(
+    client: &reqwest::Client,
+    acct: &Account,
+    token: &str,
+    errors: &mut Vec<String>,
+) -> ProviderResult {
+    let api = format!("{}/api/v4", normalise_base(acct.base_url.as_deref().unwrap_or("")));
+    let me = whoami(client, acct.base_url.as_deref().unwrap_or(""), token).await.ok();
+    let me = me.as_deref();
+    let url = format!(
+        "{api}/projects?membership=true&archived=false&simple=true&order_by=last_activity_at&per_page={MAX_REPOS}"
+    );
+    let projects: Vec<GlProject> = match get_json(client, token, &url).await {
+        Ok(r) => r,
+        Err(e) => {
+            errors.push(format!("GitLab ({}): {e}", acct.label));
+            return ProviderResult { rate_limited: http::is_rate_limit(&e), ..Default::default() };
+        }
+    };
+    let api_ref = api.as_str();
+    let results: Vec<_> = stream::iter(projects)
+        .map(|p| {
+            let name = p.path_with_namespace.clone();
+            async move { (name, fetch_project(client, api_ref, token, acct, me, p).await) }
+        })
+        .buffered(8)
+        .collect()
+        .await;
+
+    let mut out = ProviderResult::default();
+    for (name, r) in results {
+        match r {
+            Ok((repo, t, p)) => {
+                out.runs_7d += t;
+                out.passed_7d += p;
+                if let Some(repo) = repo {
+                    out.repos.push(repo);
+                }
+            }
+            // CI disabled or no pipeline access on this project.
+            Err(e) if http::is_ignorable(&e) => {}
+            Err(e) => {
+                if http::is_rate_limit(&e) {
+                    if out.rate_limited {
+                        continue;
+                    }
+                    out.rate_limited = true;
+                }
+                errors.push(format!("GitLab ({}) {name}: {e}", acct.label))
+            }
+        }
+    }
+    out
+}
