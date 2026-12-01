@@ -28,4 +28,7 @@ Cargo can't use a build folder whose path contains `:`, so `scripts/build-dmg.sh
 
 Requires Node 20+, Rust (rustup) and the Xcode command line tools.
 
-Created by [Rasesh Bhavsar](https://github.com/RaseshBhavsarDev). © 2026
+## License
+[MIT](LICENSE) © 2026 Rasesh Bhavsar. Fork it, change it and build your own.
+
+Created by [Rasesh Bhavsar](https://github.com/RaseshBhavsarDev).
