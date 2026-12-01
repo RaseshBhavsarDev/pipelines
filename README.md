@@ -1,12 +1,33 @@
-# Pipelines
+<p align="center"><img src="docs/img/icon.png" width="96" alt="Pipelines icon"></p>
+<h1 align="center">Pipelines</h1>
+<p align="center"><b>Mac app to monitor GitHub Actions and GitLab CI pipelines in one place.</b><br>Every branch, every repo, with a menu bar icon that turns red when a build fails.</p>
 
-macOS app (Tauri 2, Rust, React) that shows GitHub Actions and GitLab pipeline status for every branch of your repos in one window, with a menu bar icon that turns red when something fails.
+<p align="center">
+  <a href="https://github.com/RaseshBhavsarDev/pipelines/releases/latest"><img src="https://img.shields.io/github/v/release/RaseshBhavsarDev/pipelines?label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%2011%2B%20(Apple%20Silicon)-lightgrey" alt="Platform: macOS">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/RaseshBhavsarDev/pipelines" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/built%20with-Tauri%20%2B%20Rust%20%2B%20React-24C8DB" alt="Built with Tauri, Rust and React">
+</p>
 
-- Filters for Failing, Running, Passing and Triggered by me, plus per-account sources and favorites
-- One row per branch: status, stage or commit, who triggered it, duration, last 5 runs, time ago
-- Several GitHub and GitLab accounts at once (e.g. Personal and Work), gitlab.com or self-hosted
-- Tokens stored only in the macOS Keychain
-- Auto refresh from 15 seconds, with ETag caching and rate-limit backoff
+<p align="center">
+  <a href="https://github.com/RaseshBhavsarDev/pipelines/releases/latest"><b>⬇ Download the .dmg</b></a> ·
+  <a href="https://raseshbhavsardev.github.io/pipelines/">Website</a>
+</p>
+
+![Pipelines showing GitHub and GitLab pipelines for each branch](docs/img/dark.png)
+
+## Features
+- **GitHub Actions and GitLab CI together**, on gitlab.com or a self-hosted server
+- **One row per branch**: status, current stage or commit message, who triggered it, duration, the last 5 runs and how long ago
+- **Filters** for Failing, Running, Passing and Triggered by me, plus search, favorites and per-account sources
+- **Multiple accounts** at once, e.g. Personal and Work on both GitHub and GitLab
+- **Menu bar alert**: the icon turns red with a count when any branch's latest pipeline fails
+- **Private**: tokens are stored only in the macOS Keychain and sent only to GitHub or your GitLab server
+- **Lightweight**: about 30 MB of memory and near-zero CPU when idle; refresh from every 15 seconds with ETag caching and rate-limit backoff
+
+| Light mode | Accounts |
+|---|---|
+| ![Light mode](docs/img/light.png) | ![Accounts](docs/img/accounts-light.png) |
 
 ## Install
 Download the `.dmg` from [Releases](../../releases), open it and drag Pipelines to Applications. The app isn't signed, so the first time right-click it and choose **Open**. Apple Silicon only for now.
@@ -24,7 +45,7 @@ npm run dmg      # writes release/*.dmg and release/Pipelines.app
 ```
 Cargo can't use a build folder whose path contains `:`, so `scripts/build-dmg.sh` compiles in `$TMPDIR/pipelines-target` and copies the result back.
 
-`npm run dev` shows the UI in a browser with sample data.
+`npm run dev` shows the UI in a browser with sample data (add `?shot` to hide the preview banner, `&view=accounts` or `&about` for other screens). The screenshots in `docs/img` are made that way, so they never contain real accounts.
 
 Requires Node 20+, Rust (rustup) and the Xcode command line tools.
 

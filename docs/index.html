@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipelines – Mac app to monitor GitHub Actions and GitLab CI in one place</title>
+<meta name="description" content="Pipelines is a free, open-source Mac app to monitor GitHub Actions and GitLab CI pipelines in one place. See every branch's status, who triggered it and the last 5 runs, with a menu bar icon that turns red when a build fails.">
+<meta name="keywords" content="GitHub Actions monitor, GitLab CI monitor, CI/CD dashboard, macOS menu bar app, pipeline status, build status, Tauri, open source">
+<link rel="canonical" href="https://raseshbhavsardev.github.io/pipelines/">
+<link rel="icon" type="image/png" href="img/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pipelines – GitHub Actions and GitLab CI status on your Mac">
+<meta property="og:description" content="One window for every pipeline on every branch, across GitHub and GitLab. Free and open source.">
+<meta property="og:url" content="https://raseshbhavsardev.github.io/pipelines/">
+<meta property="og:image" content="https://raseshbhavsardev.github.io/pipelines/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://raseshbhavsardev.github.io/pipelines/img/og.png">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Pipelines","operatingSystem":"macOS 11+","applicationCategory":"DeveloperApplication","description":"Mac app to monitor GitHub Actions and GitLab CI pipelines in one place.","softwareVersion":"0.3.0","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Rasesh Bhavsar","url":"https://github.com/RaseshBhavsarDev"},"downloadUrl":"https://github.com/RaseshBhavsarDev/pipelines/releases/latest","codeRepository":"https://github.com/RaseshBhavsarDev/pipelines"}
+</script>
+<style>
+  :root { --bg:#0e0f13; --fg:#f2f2f7; --muted:#a1a1a8; --card:#191a20; --line:rgba(255,255,255,.08); --accent:#0a84ff; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; background: radial-gradient(1200px 600px at 50% -200px, #1d2550 0%, var(--bg) 60%); color: var(--fg); }
+  a { color: var(--accent); text-decoration: none; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+  nav { display:flex; align-items:center; gap:10px; padding:20px 0; font-weight:600; }
+  nav img { width:28px; height:28px; }
+  nav .sp { flex:1; }
+  nav a.gh { color: var(--muted); font-weight:500; }
+  header { text-align:center; padding: 56px 0 36px; }
+  header img.logo { width: 96px; height: 96px; }
+  h1 { font-size: clamp(32px, 5vw, 52px); line-height:1.1; margin: 16px 0 12px; letter-spacing: -1px; }
+  .sub { color: var(--muted); font-size: 19px; max-width: 680px; margin: 0 auto 28px; }
+  .cta { display:inline-flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+  .btn { display:inline-flex; align-items:center; gap:8px; padding: 12px 22px; border-radius: 10px; font-weight:600; }
+  .btn.primary { background: var(--accent); color:#fff; }
+  .btn.ghost { border:1px solid var(--line); color: var(--fg); }
+  .note { color: var(--muted); font-size: 13px; margin-top: 12px; }
+  .shot { margin: 40px auto 0; border-radius: 12px; overflow:hidden; border:1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,.55); }
+  .shot img { display:block; width:100%; height:auto; }
+  section { padding: 64px 0 0; }
+  h2 { font-size: 28px; margin: 0 0 20px; text-align:center; letter-spacing:-.3px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:16px; }
+  .f { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 18px; }
+  .f b { display:block; margin-bottom:4px; }
+  .f span { color: var(--muted); font-size: 15px; }
+  .two { display:grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .two figure { margin:0; }
+  .two figcaption { color: var(--muted); font-size: 14px; text-align:center; margin-top: 8px; }
+  .two img { width:100%; border-radius: 10px; border:1px solid var(--line); }
+  ol { max-width: 720px; margin: 0 auto; color: var(--muted); }
+  ol li { margin-bottom: 10px; } ol b { color: var(--fg); }
+  code { background: var(--card); padding: 2px 6px; border-radius: 5px; font-size: 14px; }
+  footer { text-align:center; color: var(--muted); font-size: 14px; padding: 64px 0 40px; }
+  @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav><img src="img/icon.png" alt=""> Pipelines <span class="sp"></span><a class="gh" href="https://github.com/RaseshBhavsarDev/pipelines">GitHub</a></nav>
+  <header>
+    <img class="logo" src="img/icon.png" alt="Pipelines app icon">
+    <h1>Every CI pipeline, one Mac window.</h1>
+    <p class="sub">Monitor GitHub Actions and GitLab CI across all your repos and branches. See what's failing, what's running and who triggered it, and get a red menu bar icon the moment a build breaks.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/RaseshBhavsarDev/pipelines/releases/latest">Download for Mac (.dmg)</a>
+      <a class="btn ghost" href="https://github.com/RaseshBhavsarDev/pipelines">View source on GitHub</a>
+    </div>
+    <div class="note">Free and open source (MIT) · macOS 11+ · Apple Silicon</div>
+    <div class="shot"><img src="img/dark.png" alt="Pipelines app showing GitHub and GitLab pipelines per branch with failing, running and passing status" width="1600" height="1000"></div>
+  </header>
+
+  <section>
+    <h2>Built for people who live in CI</h2>
+    <div class="grid">
+      <div class="f"><b>GitHub + GitLab together</b><span>Actions and GitLab CI side by side, gitlab.com or self-hosted.</span></div>
+      <div class="f"><b>Per branch, not per repo</b><span>Status, current stage or commit, duration and the last 5 runs for each branch.</span></div>
+      <div class="f"><b>Menu bar alert</b><span>The icon turns red with a count when any branch's latest pipeline fails.</span></div>
+      <div class="f"><b>Personal and work accounts</b><span>Add as many GitHub and GitLab accounts as you need and filter by each one.</span></div>
+      <div class="f"><b>Who triggered it</b><span>See who pushed, merged or scheduled each run, and filter to just yours.</span></div>
+      <div class="f"><b>Private by design</b><span>Tokens live only in the macOS Keychain and go straight to GitHub or GitLab. No servers, no tracking.</span></div>
+      <div class="f"><b>Light on your Mac</b><span>A small native Tauri app: about 30 MB of memory and near-zero CPU when idle.</span></div>
+      <div class="f"><b>Fast refresh, gentle on rate limits</b><span>Refresh every 15 seconds or slower, with ETag caching and automatic backoff.</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Light and dark, like the rest of macOS</h2>
+    <div class="two">
+      <figure><img src="img/light.png" alt="Pipelines in light mode" loading="lazy"><figcaption>Light mode</figcaption></figure>
+      <figure><img src="img/accounts-light.png" alt="Accounts settings with personal and work GitHub and GitLab accounts" loading="lazy"><figcaption>Personal and work accounts</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Set up in a minute</h2>
+    <ol>
+      <li><b>Download</b> the .dmg from the <a href="https://github.com/RaseshBhavsarDev/pipelines/releases/latest">latest release</a> and drag Pipelines to Applications. The app isn't notarized yet, so the first time right-click it and choose Open.</li>
+      <li><b>Add an account.</b> GitHub: a token with <code>repo</code> and <code>workflow</code> scopes (or fine-grained with Actions read). GitLab: your server URL and a token with <code>read_api</code>.</li>
+      <li><b>That's it.</b> Your repos appear automatically, newest activity first. Close the window and Pipelines keeps watching from the menu bar.</li>
+    </ol>
+  </section>
+
+  <footer>
+    Made by <a href="https://github.com/RaseshBhavsarDev">Rasesh Bhavsar</a> · <a href="https://github.com/RaseshBhavsarDev/pipelines/blob/main/LICENSE">MIT License</a> · Fork it and build your own.
+  </footer>
+</div>
+</body>
+</html>

@@ -6,6 +6,9 @@ import { demoAccounts } from "./demo";
 import appIcon from "../src-tauri/icons/128x128@2x.png";
 import { Icon } from "./Icons";
 
+// Browser-preview-only URL params used to render README/website screenshots from sample data.
+const previewParams = new URLSearchParams(typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window) ? window.location.search : "");
+
 type View = "all" | "failing" | "running" | "passing" | "mine" | "favorites" | "accounts";
 
 const LS = {
@@ -116,7 +119,7 @@ export default function App() {
   const [data, setData] = useState<FetchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>("all");
+  const [view, setView] = useState<View>(() => (previewParams.get("view") as View) || "all");
   const [source, setSource] = useState<string | null>(null); // account id
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState<string[]>(() => LS.get("favorites", []));
@@ -128,7 +131,7 @@ export default function App() {
   const [hasAnyToken, setHasAnyToken] = useState<boolean | null>(null);
   const [now, setNow] = useState(Date.now());
   const [hidden, setHidden] = useState(document.hidden);
-  const [showAbout, setShowAbout] = useState(false);
+  const [showAbout, setShowAbout] = useState(previewParams.has("about"));
   const inFlight = useRef(false);
   const backoff = useRef(1); // multiplier after rate limits
   const lastTray = useRef("");
@@ -415,7 +418,7 @@ export default function App() {
             />
           ) : (
             <>
-              {!inTauri && <div className="banner info">Browser preview with sample data. The real app reads your GitHub and GitLab accounts.</div>}
+              {!inTauri && !previewParams.has("shot") && <div className="banner info">Browser preview with sample data. The real app reads your GitHub and GitLab accounts.</div>}
               {error && <div className="banner err">{error}</div>}
               {data?.errors.map((e) => (
                 <div key={e} className="banner warn">{e}</div>
