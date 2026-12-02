@@ -13,6 +13,16 @@ KEY="${PIPELINES_SIGNING_KEY:-$HOME/.tauri/pipelines.key}"
 [[ -f "$KEY" ]] || { echo "No update-signing key at $KEY.\nCreate one with: npm run tauri signer generate -- -w ~/.tauri/pipelines.key"; exit 1; }
 PUBKEY="$(cat "$KEY.pub")"
 CONF_KEY="$(node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey")"
+if [[ "$CONF_KEY" == "PLACEHOLDER_SET_BY_RELEASE_SCRIPT" ]]; then
+  # First release with this key: record the public key (safe to publish) in the app config.
+  node -e '
+const fs = require("fs"); const f = "src-tauri/tauri.conf.json";
+const c = JSON.parse(fs.readFileSync(f, "utf8")); c.plugins.updater.pubkey = process.argv[1];
+fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");' "$PUBKEY"
+  git add src-tauri/tauri.conf.json
+  git commit -qm "Set update-signing public key"
+  CONF_KEY="$PUBKEY"
+fi
 [[ "$PUBKEY" == "$CONF_KEY" ]] || { echo "plugins.updater.pubkey in src-tauri/tauri.conf.json doesn't match $KEY.pub"; exit 1; }
 
 VERSION="$(node -p "require('./package.json').version")"
