@@ -20,14 +20,15 @@
 - **GitHub Actions and GitLab CI together**, on gitlab.com or a self-hosted server
 - **One row per branch**: status, current stage or commit message, who triggered it, duration, the last 5 runs and how long ago
 - **Filters** for Failing, Running, Passing and Triggered by me, plus search, favorites and per-account sources
+- **Watch only what you pick**: choose repos per account in a searchable picker, so refreshes stay fast and clear of API rate limits
 - **Multiple accounts** at once, e.g. Personal and Work on both GitHub and GitLab
 - **Menu bar alert**: the icon turns red with a count when any branch's latest pipeline fails
 - **Private**: tokens are stored only in the macOS Keychain and sent only to GitHub or your GitLab server
 - **Lightweight**: about 30 MB of memory and near-zero CPU when idle; refresh from every 15 seconds with ETag caching and rate-limit backoff
 
-| Light mode | Accounts |
-|---|---|
-| ![Light mode](docs/img/light.png) | ![Accounts](docs/img/accounts-light.png) |
+| Light mode | Accounts | Repo picker |
+|---|---|---|
+| ![Light mode](docs/img/light.png) | ![Accounts](docs/img/accounts-light.png) | ![Repo picker](docs/img/picker.png) |
 
 ## Install
 Download the `.dmg` from [Releases](../../releases), open it and drag Pipelines to Applications. The app isn't signed, so the first time right-click it and choose **Open**. Apple Silicon only for now.

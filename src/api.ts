@@ -1,5 +1,5 @@
-import type { Account, FetchResult } from "./types";
-import { demoData } from "./demo";
+import type { Account, FetchResult, RepoInfo } from "./types";
+import { demoData, demoRepoList } from "./demo";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -19,6 +19,8 @@ export const api = {
     inTauri ? invoke("delete_token", { accountId }) : Promise.resolve(),
   testConnection: (account: Account): Promise<string> =>
     inTauri ? invoke("test_connection", { account }) : Promise.resolve("demo-user"),
+  listRepos: (account: Account): Promise<RepoInfo[]> =>
+    inTauri ? invoke("list_repos", { account }) : Promise.resolve(demoRepoList(account)),
   setTrayStatus: (failing: number, running: number): Promise<void> =>
     inTauri ? invoke("set_tray_status", { failing, running }) : Promise.resolve(),
   openUrl: async (url: string) => {

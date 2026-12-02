@@ -12,11 +12,12 @@ interface Props {
   refreshSecs: number;
   setRefreshSecs: (v: number) => void;
   onChanged: () => void;
+  onChooseRepos: (accountId: string) => void;
 }
 
 const newId = (p: Provider) => `${p === "github" ? "gh" : "gl"}-${crypto.randomUUID().slice(0, 8)}`;
 
-export function Accounts({ accounts, setAccounts, refreshSecs, setRefreshSecs, onChanged }: Props) {
+export function Accounts({ accounts, setAccounts, refreshSecs, setRefreshSecs, onChanged, onChooseRepos }: Props) {
   const update = (id: string, patch: Partial<Account>) =>
     setAccounts(accounts.map((a) => (a.id === id ? { ...a, ...patch } : a)));
 
@@ -47,7 +48,14 @@ export function Accounts({ accounts, setAccounts, refreshSecs, setRefreshSecs, o
       </p>
 
       {accounts.map((a) => (
-        <AccountCard key={a.id} account={a} onUpdate={(p) => update(a.id, p)} onRemove={() => remove(a)} onChanged={onChanged} />
+        <AccountCard
+          key={a.id}
+          account={a}
+          onUpdate={(p) => update(a.id, p)}
+          onRemove={() => remove(a)}
+          onChanged={onChanged}
+          onChooseRepos={() => onChooseRepos(a.id)}
+        />
       ))}
 
       <div className="add-row">
@@ -86,11 +94,13 @@ function AccountCard({
   onUpdate,
   onRemove,
   onChanged,
+  onChooseRepos,
 }: {
   account: Account;
   onUpdate: (p: Partial<Account>) => void;
   onRemove: () => void;
   onChanged: () => void;
+  onChooseRepos: () => void;
 }) {
   const { id, provider } = account;
   const [saved, setSaved] = useState<boolean | null>(null);
@@ -133,6 +143,8 @@ function AccountCard({
     }
     setBusy(false);
     await test();
+    // First token for this account: go straight to picking repos.
+    if (!account.repos?.length) onChooseRepos();
   };
 
   return (
@@ -190,6 +202,29 @@ function AccountCard({
           </button>
         </span>
       </label>
+      {saved && (
+        <div className="watch-row">
+          <span>
+            Watching{" "}
+            <b>
+              {account.repos?.length ?? 0}
+              {account.repoTotal ? ` of ${account.repoTotal}` : ""}
+            </b>{" "}
+            repos
+          </span>
+          <span className="card-head-spacer" />
+          <button className="btn primary" onClick={onChooseRepos}>
+            Choose repos…
+          </button>
+        </div>
+      )}
+      {saved && (
+        <p className="field-help">
+          {account.repos?.length
+            ? `About ${account.provider === "github" ? account.repos.length + 1 : account.repos.length} API calls per refresh. New repos are not added automatically.`
+            : "Pick the repos you want to watch. Nothing is fetched for this account until you do."}
+        </p>
+      )}
       <div className="acct-actions">
         {saved && (
           <button className="btn" onClick={test} disabled={busy}>

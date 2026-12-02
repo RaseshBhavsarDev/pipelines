@@ -19,7 +19,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://raseshbhavsardev.github.io/pipelines/img/og.png">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Pipelines","operatingSystem":"macOS 11+","applicationCategory":"DeveloperApplication","description":"Mac app to monitor GitHub Actions and GitLab CI pipelines in one place.","softwareVersion":"0.3.0","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Rasesh Bhavsar","url":"https://github.com/RaseshBhavsarDev"},"downloadUrl":"https://github.com/RaseshBhavsarDev/pipelines/releases/latest","codeRepository":"https://github.com/RaseshBhavsarDev/pipelines"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Pipelines","operatingSystem":"macOS 11+","applicationCategory":"DeveloperApplication","description":"Mac app to monitor GitHub Actions and GitLab CI pipelines in one place.","softwareVersion":"0.4.0","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"Rasesh Bhavsar","url":"https://github.com/RaseshBhavsarDev"},"downloadUrl":"https://github.com/RaseshBhavsarDev/pipelines/releases/latest","codeRepository":"https://github.com/RaseshBhavsarDev/pipelines"}
 </script>
 <style>
   :root { --bg:#0e0f13; --fg:#f2f2f7; --muted:#a1a1a8; --card:#191a20; --line:rgba(255,255,255,.08); --accent:#0a84ff; color-scheme: dark; }
@@ -80,6 +80,7 @@
       <div class="f"><b>GitHub + GitLab together</b><span>Actions and GitLab CI side by side, gitlab.com or self-hosted.</span></div>
       <div class="f"><b>Per branch, not per repo</b><span>Status, current stage or commit, duration and the last 5 runs for each branch.</span></div>
       <div class="f"><b>Menu bar alert</b><span>The icon turns red with a count when any branch's latest pipeline fails.</span></div>
+      <div class="f"><b>Watch only what you pick</b><span>Choose the repos that matter in a searchable picker. Only those are checked, so you stay clear of API rate limits.</span></div>
       <div class="f"><b>Personal and work accounts</b><span>Add as many GitHub and GitLab accounts as you need and filter by each one.</span></div>
       <div class="f"><b>Who triggered it</b><span>See who pushed, merged or scheduled each run, and filter to just yours.</span></div>
       <div class="f"><b>Private by design</b><span>Tokens live only in the macOS Keychain and go straight to GitHub or GitLab. No servers, no tracking.</span></div>
@@ -101,7 +102,7 @@
     <ol>
       <li><b>Download</b> the .dmg from the <a href="https://github.com/RaseshBhavsarDev/pipelines/releases/latest">latest release</a> and drag Pipelines to Applications. The app isn't notarized yet, so the first time right-click it and choose Open.</li>
       <li><b>Add an account.</b> GitHub: a token with <code>repo</code> and <code>workflow</code> scopes (or fine-grained with Actions read). GitLab: your server URL and a token with <code>read_api</code>.</li>
-      <li><b>That's it.</b> Your repos appear automatically, newest activity first. Close the window and Pipelines keeps watching from the menu bar.</li>
+      <li><b>Pick your repos.</b> Tick the ones you care about in the picker; only those are checked on each refresh. Close the window and Pipelines keeps watching from the menu bar.</li>
     </ol>
   </section>
 

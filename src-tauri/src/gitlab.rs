@@ -9,6 +9,7 @@ struct GlProject {
     path_with_namespace: String,
     web_url: String,
     default_branch: Option<String>,
+    last_activity_at: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -89,6 +90,18 @@ pub async fn whoami(client: &reqwest::Client, base: &str, token: &str) -> Result
     Ok(u.username)
 }
 
+/// Same as `whoami` but cached for the session: GitLab counts every request,
+/// including 304s, so we only ask once.
+async fn whoami_cached(client: &reqwest::Client, base: &str, token: &str) -> Result<String, String> {
+    let url = format!("{}/api/v4/user", normalise_base(base));
+    let u: GlUser = http::get_json(client, &http::Auth::GitLab(token), &url, true).await?;
+    Ok(u.username)
+}
+
+fn is_finished(status: &str) -> bool {
+    matches!(status, "success" | "failed" | "canceled" | "skipped" | "manual")
+}
+
 async fn fetch_project(
     client: &reqwest::Client,
     api: &str,
@@ -143,10 +156,18 @@ async fn fetch_project(
         let latest = &list[0];
         let status = state(&latest.status);
 
-        let detail: Option<GlPipelineDetail> =
-            get_json(client, token, &format!("{api}/projects/{}/pipelines/{}", p.id, latest.id))
-                .await
-                .ok();
+        // A finished pipeline doesn't change until it's retried, which bumps updated_at.
+        // The #fragment is never sent; it only makes the cache key unique per update.
+        let finished = is_finished(&latest.status);
+        let tag = format!("#u={}", latest.updated_at);
+        let detail: Option<GlPipelineDetail> = http::get_json(
+            client,
+            &http::Auth::GitLab(token),
+            &format!("{api}/projects/{}/pipelines/{}{}", p.id, latest.id, if finished { &tag } else { "" }),
+            finished,
+        )
+        .await
+        .ok();
         let duration = match (&detail, status) {
             (Some(d), "running") => d
                 .started_at
@@ -172,10 +193,16 @@ async fn fetch_project(
 
         let stage = if status == "running" || status == "failed" {
             let scope = if status == "running" { "running" } else { "failed" };
-            let jobs: Vec<GlJob> = get_json(
+            let jobs: Vec<GlJob> = http::get_json(
                 client,
-                token,
-                &format!("{api}/projects/{}/pipelines/{}/jobs?scope[]={scope}&per_page=20", p.id, latest.id),
+                &http::Auth::GitLab(token),
+                &format!(
+                    "{api}/projects/{}/pipelines/{}/jobs?scope[]={scope}&per_page=20{}",
+                    p.id,
+                    latest.id,
+                    if finished { &tag } else { "" }
+                ),
+                finished,
             )
             .await
             .unwrap_or_default();
@@ -245,6 +272,31 @@ fn host_of(api: &str) -> &str {
     api.split("://").nth(1).unwrap_or(api).split('/').next().unwrap_or(api)
 }
 
+/// All projects the token is a member of, for the picker. Called only when the picker opens.
+pub async fn list_repos(client: &reqwest::Client, base: &str, token: &str) -> Result<Vec<RepoInfo>, String> {
+    let api = format!("{}/api/v4", normalise_base(base));
+    let mut out = vec![];
+    for page in 1..=MAX_LIST_PAGES {
+        let url = format!(
+            "{api}/projects?membership=true&archived=false&simple=true&order_by=last_activity_at&per_page=100&page={page}"
+        );
+        let projects: Vec<GlProject> = get_json(client, token, &url).await?;
+        let n = projects.len();
+        out.extend(projects.into_iter().map(|p| RepoInfo {
+            id: p.id.to_string(),
+            group: group_of(&p.path_with_namespace),
+            name: p.path_with_namespace,
+            web_url: p.web_url,
+            default_branch: p.default_branch,
+            last_activity: p.last_activity_at,
+        }));
+        if n < 100 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 pub async fn fetch(
     client: &reqwest::Client,
     acct: &Account,
@@ -252,18 +304,24 @@ pub async fn fetch(
     errors: &mut Vec<String>,
 ) -> ProviderResult {
     let api = format!("{}/api/v4", normalise_base(acct.base_url.as_deref().unwrap_or("")));
-    let me = whoami(client, acct.base_url.as_deref().unwrap_or(""), token).await.ok();
+    if acct.repos.is_empty() {
+        return ProviderResult::default();
+    }
+    let me = whoami_cached(client, acct.base_url.as_deref().unwrap_or(""), token).await.ok();
     let me = me.as_deref();
-    let url = format!(
-        "{api}/projects?membership=true&archived=false&simple=true&order_by=last_activity_at&per_page={MAX_REPOS}"
-    );
-    let projects: Vec<GlProject> = match get_json(client, token, &url).await {
-        Ok(r) => r,
-        Err(e) => {
-            errors.push(format!("GitLab ({}): {e}", acct.label));
-            return ProviderResult { rate_limited: http::is_rate_limit(&e), ..Default::default() };
-        }
-    };
+    let projects: Vec<GlProject> = acct
+        .repos
+        .iter()
+        .filter_map(|w| {
+            Some(GlProject {
+                id: w.id.parse().ok()?,
+                path_with_namespace: w.name.clone(),
+                web_url: w.web_url.clone(),
+                default_branch: w.default_branch.clone(),
+                last_activity_at: None,
+            })
+        })
+        .collect();
     let api_ref = api.as_str();
     let results: Vec<_> = stream::iter(projects)
         .map(|p| {

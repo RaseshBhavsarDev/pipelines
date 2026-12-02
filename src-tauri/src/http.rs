@@ -102,7 +102,11 @@ pub async fn get_json<T: DeserializeOwned>(
     }
     let parsed = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     if etag.is_some() || immutable {
-        cache().lock().unwrap().insert(key, Cached { etag, body });
+        let mut c = cache().lock().unwrap();
+        if c.len() > 3000 {
+            c.clear(); // keep memory bounded; entries are cheap to rebuild
+        }
+        c.insert(key, Cached { etag, body });
     }
     Ok(parsed)
 }

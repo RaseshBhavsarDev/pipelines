@@ -37,7 +37,7 @@ fn read_token(account_id: &str) -> Option<String> {
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent("Pipelines-macOS/0.3")
+        .user_agent("Pipelines-macOS/0.4")
         .https_only(false) // self-hosted GitLab may be plain http on a LAN
         // Never follow a redirect to another host: the GitLab token travels in a
         // custom header that reqwest would otherwise forward.
@@ -92,6 +92,19 @@ async fn test_connection(account: Account) -> Result<String, String> {
         _ => Err("unknown provider".into()),
     }
     .map_err(|e| e.trim_start_matches("RATE_LIMIT ").to_string())
+}
+
+/// Every repo the account can see, for the repo picker.
+#[tauri::command]
+async fn list_repos(account: Account) -> Result<Vec<models::RepoInfo>, String> {
+    let token = read_token(&account.id).ok_or("No token saved")?;
+    let c = client();
+    match account.provider.as_str() {
+        "github" => github::list_repos(&c, &token).await,
+        "gitlab" => gitlab::list_repos(&c, account.base_url.as_deref().unwrap_or(""), &token).await,
+        _ => Err("unknown provider".into()),
+    }
+    .map_err(|e| e.replace("RATE_LIMIT ", "Rate limited: "))
 }
 
 #[tauri::command]
@@ -188,6 +201,7 @@ pub fn run() {
             has_token,
             test_connection,
             fetch_pipelines,
+            list_repos,
             set_tray_status
         ])
         .setup(|app| {

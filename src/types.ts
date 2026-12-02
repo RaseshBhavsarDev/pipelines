@@ -52,4 +52,21 @@ export interface Account {
   provider: Provider;
   /** GitLab only: https://gitlab.com or a self-hosted server. */
   baseUrl?: string;
+  /** Repos picked in the repo picker. Nothing is fetched until at least one is picked. */
+  repos?: WatchedRepo[];
+  /** How many repos the token could see the last time the picker loaded. */
+  repoTotal?: number;
+}
+
+export interface WatchedRepo {
+  /** GitHub: owner/name. GitLab: numeric project id. */
+  id: string;
+  name: string;
+  webUrl: string;
+  defaultBranch: string | null;
+}
+
+export interface RepoInfo extends WatchedRepo {
+  group: string;
+  lastActivity: string | null;
 }

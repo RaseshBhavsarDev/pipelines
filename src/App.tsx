@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, inTauri } from "./api";
 import type { Account, Branch, FetchResult, Repo, Status, Trigger } from "./types";
 import { Accounts, REFRESH_OPTIONS, fmtInterval } from "./Accounts";
+import { RepoPicker } from "./RepoPicker";
 import { demoAccounts } from "./demo";
 import appIcon from "../src-tauri/icons/128x128@2x.png";
 import { Icon } from "./Icons";
@@ -132,6 +133,8 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [hidden, setHidden] = useState(document.hidden);
   const [showAbout, setShowAbout] = useState(previewParams.has("about"));
+  // Account id whose repo picker is open.
+  const [pickerFor, setPickerFor] = useState<string | null>(previewParams.get("picker"));
   const inFlight = useRef(false);
   const backoff = useRef(1); // multiplier after rate limits
   const lastTray = useRef("");
@@ -296,6 +299,20 @@ export default function App() {
   );
 
   const noTokens = hasAnyToken === false;
+  const noPicks = !noTokens && accounts.length > 0 && accounts.every((a) => !a.repos?.length);
+  const pickerAccount = accounts.find((a) => a.id === pickerFor) ?? null;
+  const statusByName = useMemo(() => {
+    const m = new Map<string, Status>();
+    for (const r of data?.repos ?? []) {
+      const s = r.branches.map((b) => b.status);
+      m.set(`${r.provider}:${r.name}`, s.includes("failed") ? "failed" : s.includes("running") ? "running" : s[0] ?? "passed");
+    }
+    return m;
+  }, [data]);
+  const updateAccounts = (a: Account[]) => {
+    accountsRef.current = a;
+    setAccounts(a);
+  };
   const multiAccount = accounts.length > 1;
   const sourceName = (() => {
     const a = accounts.find((x) => x.id === source);
@@ -314,6 +331,19 @@ export default function App() {
   return (
     <div className="app">
       {showAbout && <About onClose={() => setShowAbout(false)} />}
+      {pickerAccount && (
+        <RepoPicker
+          account={pickerAccount}
+          refreshSecs={refreshSecs}
+          statusByName={statusByName}
+          onCancel={() => setPickerFor(null)}
+          onSave={(repos, total) => {
+            updateAccounts(accountsRef.current.map((a) => (a.id === pickerAccount.id ? { ...a, repos, repoTotal: total } : a)));
+            setPickerFor(null);
+            refresh();
+          }}
+        />
+      )}
       <aside className="sidebar">
         <div className="sidebar-drag" data-tauri-drag-region />
         <div className="nav-section">
@@ -405,10 +435,8 @@ export default function App() {
           {view === "accounts" ? (
             <Accounts
               accounts={accounts}
-              setAccounts={(a) => {
-                accountsRef.current = a;
-                setAccounts(a);
-              }}
+              setAccounts={updateAccounts}
+              onChooseRepos={setPickerFor}
               refreshSecs={refreshSecs}
               setRefreshSecs={setRefreshSecs}
               onChanged={async () => {
@@ -441,7 +469,15 @@ export default function App() {
                 </div>
               </section>
 
-              {noTokens ? (
+              {noPicks ? (
+                <Empty
+                  title="Pick the repos you care about"
+                  body={`${accounts[0].label} (${accounts[0].provider === "github" ? "GitHub" : "GitLab"}) can see ${
+                    accounts[0].repoTotal ? `${accounts[0].repoTotal} repos` : "many repos"
+                  }. Choose a few so Pipelines stays fast and clear of rate limits.`}
+                  action={{ label: "Choose repos…", onClick: () => setPickerFor(accounts[0].id) }}
+                />
+              ) : noTokens ? (
                 <Empty
                   title="Connect an account"
                   body="Add a GitHub or GitLab token in Accounts to see your pipelines."

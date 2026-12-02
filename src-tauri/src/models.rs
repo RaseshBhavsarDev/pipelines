@@ -122,7 +122,6 @@ pub fn secs_between(a: &str, b: &str) -> Option<i64> {
     (d >= 0).then_some(d)
 }
 
-pub const MAX_REPOS: usize = 40;
 pub const MAX_BRANCHES: usize = 6;
 pub const HISTORY: usize = 5;
 
@@ -134,4 +133,36 @@ pub struct Account {
     pub label: String,
     pub provider: String,
     pub base_url: Option<String>,
+    /// Repos the user picked to watch. Nothing is fetched for an account without picks.
+    #[serde(default)]
+    pub repos: Vec<WatchedRepo>,
 }
+
+#[derive(serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchedRepo {
+    /// GitHub: owner/name. GitLab: numeric project id.
+    pub id: String,
+    pub name: String,
+    pub web_url: String,
+    pub default_branch: Option<String>,
+}
+
+/// One entry in the repo picker.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfo {
+    pub id: String,
+    pub name: String,
+    pub group: String,
+    pub web_url: String,
+    pub default_branch: Option<String>,
+    pub last_activity: Option<String>,
+}
+
+pub fn group_of(full: &str) -> String {
+    full.rsplit_once('/').map(|(g, _)| g.to_string()).unwrap_or_default()
+}
+
+/// Upper bound on repos listed in the picker (5 pages of 100).
+pub const MAX_LIST_PAGES: u32 = 5;

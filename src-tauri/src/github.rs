@@ -12,6 +12,7 @@ struct GhRepo {
     default_branch: Option<String>,
     #[serde(default)]
     archived: bool,
+    pushed_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -271,20 +272,49 @@ async fn fetch_repo(
     ))
 }
 
+/// All repos the token can see, for the picker. Called only when the picker opens.
+pub async fn list_repos(client: &reqwest::Client, token: &str) -> Result<Vec<RepoInfo>, String> {
+    let mut out = vec![];
+    for page in 1..=MAX_LIST_PAGES {
+        let url = format!(
+            "{API}/user/repos?sort=pushed&per_page=100&page={page}&affiliation=owner,collaborator,organization_member"
+        );
+        let repos: Vec<GhRepo> = get_json(client, token, &url).await?;
+        let n = repos.len();
+        out.extend(repos.into_iter().filter(|r| !r.archived).map(|r| RepoInfo {
+            id: r.full_name.clone(),
+            group: group_of(&r.full_name),
+            name: r.full_name,
+            web_url: r.html_url,
+            default_branch: r.default_branch,
+            last_activity: r.pushed_at,
+        }));
+        if n < 100 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 pub async fn fetch(client: &reqwest::Client, acct: &Account, token: &str, errors: &mut Vec<String>) -> ProviderResult {
+    if acct.repos.is_empty() {
+        return ProviderResult::default();
+    }
+    // /user is ETag-cached, so GitHub answers 304 and it doesn't count against the limit.
     let me = whoami(client, token).await.ok();
     let me = me.as_deref();
-    let url = format!(
-        "{API}/user/repos?sort=pushed&per_page={MAX_REPOS}&affiliation=owner,collaborator,organization_member"
-    );
-    let repos: Vec<GhRepo> = match get_json(client, token, &url).await {
-        Ok(r) => r,
-        Err(e) => {
-            errors.push(format!("GitHub ({}): {e}", acct.label));
-            return ProviderResult { rate_limited: http::is_rate_limit(&e), ..Default::default() };
-        }
-    };
-    let results: Vec<_> = stream::iter(repos.into_iter().filter(|r| !r.archived))
+    let repos: Vec<GhRepo> = acct
+        .repos
+        .iter()
+        .map(|w| GhRepo {
+            full_name: w.id.clone(),
+            html_url: w.web_url.clone(),
+            default_branch: w.default_branch.clone(),
+            archived: false,
+            pushed_at: None,
+        })
+        .collect();
+    let results: Vec<_> = stream::iter(repos)
         .map(|r| {
             let name = r.full_name.clone();
             async move { (name, fetch_repo(client, token, acct, me, r).await) }
