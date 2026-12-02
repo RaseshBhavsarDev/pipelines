@@ -3,6 +3,7 @@ import { api, inTauri } from "./api";
 import type { Account, Branch, FetchResult, Repo, Status, Trigger } from "./types";
 import { Accounts, REFRESH_OPTIONS, fmtInterval } from "./Accounts";
 import { RepoPicker } from "./RepoPicker";
+import { UpdateBanner, UpdateSettings, UpdateSheet, useUpdater } from "./Updates";
 import { demoAccounts } from "./demo";
 import appIcon from "../src-tauri/icons/128x128@2x.png";
 import { Icon } from "./Icons";
@@ -133,6 +134,7 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [hidden, setHidden] = useState(document.hidden);
   const [showAbout, setShowAbout] = useState(previewParams.has("about"));
+  const updater = useUpdater();
   // Account id whose repo picker is open.
   const [pickerFor, setPickerFor] = useState<string | null>(previewParams.get("picker"));
   const inFlight = useRef(false);
@@ -331,6 +333,7 @@ export default function App() {
   return (
     <div className="app">
       {showAbout && <About onClose={() => setShowAbout(false)} />}
+      <UpdateSheet u={updater} />
       {pickerAccount && (
         <RepoPicker
           account={pickerAccount}
@@ -432,7 +435,9 @@ export default function App() {
         </header>
 
         <div className="content">
+          <UpdateBanner u={updater} />
           {view === "accounts" ? (
+            <>
             <Accounts
               accounts={accounts}
               setAccounts={updateAccounts}
@@ -444,6 +449,10 @@ export default function App() {
                 else setData(null);
               }}
             />
+            <div className="accounts">
+              <UpdateSettings u={updater} />
+            </div>
+            </>
           ) : (
             <>
               {!inTauri && !previewParams.has("shot") && <div className="banner info">Browser preview with sample data. The real app reads your GitHub and GitLab accounts.</div>}

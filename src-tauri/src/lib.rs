@@ -37,7 +37,7 @@ fn read_token(account_id: &str) -> Option<String> {
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent("Pipelines-macOS/0.4")
+        .user_agent("Pipelines-macOS/0.5")
         .https_only(false) // self-hosted GitLab may be plain http on a LAN
         // Never follow a redirect to another host: the GitLab token travels in a
         // custom header that reqwest would otherwise forward.
@@ -183,6 +183,35 @@ fn set_tray_status(app: AppHandle, failing: u32, running: u32) -> Result<(), Str
     Ok(())
 }
 
+/// Tray menu plus the "Update available" item we add to it on demand.
+struct TrayUpdateItem {
+    menu: Menu<tauri::Wry>,
+    item: MenuItem<tauri::Wry>,
+    shown: std::sync::Mutex<bool>,
+}
+
+/// Shows or hides "Update available (x.y.z)…" at the top of the menu bar menu.
+#[tauri::command]
+fn set_update_badge(app: AppHandle, version: Option<String>) -> Result<(), String> {
+    let state = app.state::<TrayUpdateItem>();
+    let mut shown = state.shown.lock().unwrap();
+    match version {
+        Some(v) => {
+            state.item.set_text(format!("Update Available ({v})…")).map_err(|e| e.to_string())?;
+            if !*shown {
+                state.menu.insert(&state.item, 0).map_err(|e| e.to_string())?;
+                *shown = true;
+            }
+        }
+        None if *shown => {
+            state.menu.remove(&state.item).map_err(|e| e.to_string())?;
+            *shown = false;
+        }
+        None => {}
+    }
+    Ok(())
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -195,6 +224,9 @@ fn show_main(app: &AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // Updates are only checked/installed when the UI asks; nothing is forced.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             save_token,
             delete_token,
@@ -202,13 +234,16 @@ pub fn run() {
             test_connection,
             fetch_pipelines,
             list_repos,
-            set_tray_status
+            set_tray_status,
+            set_update_badge
         ])
         .setup(|app| {
             // App menu with a custom "About Pipelines" that opens our own About sheet.
             let about = MenuItem::with_id(app, "about", "About Pipelines", true, None::<&str>)?;
+            let check_updates = MenuItem::with_id(app, "check-updates", "Check for Updates…", true, None::<&str>)?;
             let app_menu = SubmenuBuilder::new(app, "Pipelines")
                 .item(&about)
+                .item(&check_updates)
                 .separator()
                 .services()
                 .separator()
@@ -231,9 +266,16 @@ pub fn run() {
             let app_bar = MenuBuilder::new(app).items(&[&app_menu, &edit_menu, &window_menu]).build()?;
             app.set_menu(app_bar)?;
             app.on_menu_event(|app, event| {
-                if event.id().as_ref() == "about" {
-                    show_main(app);
-                    let _ = app.emit("show-about", ());
+                match event.id().as_ref() {
+                    "about" => {
+                        show_main(app);
+                        let _ = app.emit("show-about", ());
+                    }
+                    "check-updates" => {
+                        show_main(app);
+                        let _ = app.emit("check-updates", ());
+                    }
+                    _ => {}
                 }
             });
 
@@ -242,6 +284,8 @@ pub fn run() {
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Pipelines", true, Some("CmdOrCtrl+Q"))?;
             let menu = Menu::with_items(app, &[&open, &refresh, &sep, &quit])?;
+            let update_item = MenuItem::with_id(app, "update", "Update Available…", true, None::<&str>)?;
+            app.manage(TrayUpdateItem { menu: menu.clone(), item: update_item, shown: Default::default() });
 
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(Image::from_bytes(TRAY_OK)?)
@@ -251,6 +295,10 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
+                    "update" => {
+                        show_main(app);
+                        let _ = app.emit("show-update", ());
+                    }
                     "refresh" => {
                         let _ = app.emit("refresh-requested", ());
                     }

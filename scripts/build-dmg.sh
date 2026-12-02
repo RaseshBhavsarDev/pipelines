@@ -6,7 +6,8 @@ set -e
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="${TMPDIR:-/tmp}/pipelines-target"
-node node_modules/@tauri-apps/cli/tauri.js build "$@"
+# Local builds skip the signed updater bundle (that needs your key); use npm run release for that.
+node node_modules/@tauri-apps/cli/tauri.js build --config '{"bundle":{"createUpdaterArtifacts":false}}' "$@"
 mkdir -p release
 rm -rf release; mkdir -p release
 cp "$CARGO_TARGET_DIR"/release/bundle/dmg/*.dmg release/
