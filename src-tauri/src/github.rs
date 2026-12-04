@@ -40,6 +40,8 @@ struct Actor {
 struct GhRun {
     id: u64,
     name: Option<String>,
+    #[serde(default)]
+    run_number: u64,
     head_branch: Option<String>,
     head_sha: String,
     status: Option<String>,
@@ -63,6 +65,9 @@ struct JobsPage {
 struct GhJob {
     name: String,
     status: String,
+    conclusion: Option<String>,
+    started_at: Option<String>,
+    completed_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +180,29 @@ async fn fetch_repo(
         }
     }
 
+    if acct.pipelines_view {
+        let runs: Vec<&GhRun> = page.workflow_runs.iter().take(PIPELINES_SHOWN).collect();
+        let mut pipelines = vec![];
+        for run in runs {
+            pipelines.push(pipeline(client, token, &repo.full_name, run, me).await);
+        }
+        return Ok((
+            Some(Repo {
+                id: format!("github:{}", repo.full_name),
+                name: repo.full_name,
+                provider: "github",
+                account_id: acct.id.clone(),
+                account_label: acct.label.clone(),
+                web_url: repo.html_url,
+                default_branch: repo.default_branch,
+                branches: vec![],
+                pipelines,
+            }),
+            total,
+            passed,
+        ));
+    }
+
     // Group by branch (runs come newest first), then by commit.
     let mut branch_order: Vec<String> = vec![];
     let mut by_branch: std::collections::HashMap<String, Vec<GhRun>> = Default::default();
@@ -266,10 +294,70 @@ async fn fetch_repo(
             web_url: repo.html_url,
             default_branch: repo.default_branch,
             branches,
+            pipelines: vec![],
         }),
         total,
         passed,
     ))
+}
+
+fn job_state(j: &GhJob) -> State {
+    match j.status.as_str() {
+        "completed" => match j.conclusion.as_deref() {
+            Some("success") => "passed",
+            Some("failure") | Some("timed_out") => "failed",
+            Some("cancelled") => "canceled",
+            Some("action_required") => "manual",
+            _ => "skipped",
+        },
+        "in_progress" => "running",
+        _ => "pending",
+    }
+}
+
+/// A workflow run with its jobs as stages. Matrix jobs like "test (ubuntu, 20)" form one "test" stage.
+async fn pipeline(client: &reqwest::Client, token: &str, repo: &str, run: &GhRun, me: Option<&str>) -> Pipeline {
+    let status = state(run);
+    let finished = status != "running";
+    // Jobs of a finished run don't change until a re-run bumps updated_at; the #fragment
+    // is never sent, it only keys the cache.
+    let url = format!(
+        "{API}/repos/{repo}/actions/runs/{}/jobs?per_page=100{}",
+        run.id,
+        if finished { format!("#u={}", run.updated_at) } else { String::new() }
+    );
+    let jobs: Vec<GhJob> = http::get_json::<JobsPage>(client, &http::Auth::GitHub(token), &url, finished)
+        .await
+        .map(|p| p.jobs)
+        .unwrap_or_default();
+    let stages = group_stages(jobs.into_iter().map(|j| {
+        let st = job_state(&j);
+        let stage = j.name.split(" (").next().unwrap_or(&j.name).trim().to_string();
+        (stage, st, j.name, j.started_at, j.completed_at)
+    }));
+    let start = run.run_started_at.clone().unwrap_or_else(|| run.created_at.clone());
+    Pipeline {
+        id: run.id.to_string(),
+        number: format!("#{}", run.run_number),
+        workflow: run.name.clone(),
+        status,
+        branch: run.head_branch.clone().unwrap_or_default(),
+        commit_message: run
+            .head_commit
+            .as_ref()
+            .and_then(|c| c.message.as_deref())
+            .map(first_line)
+            .unwrap_or_default(),
+        stages,
+        duration_secs: if finished {
+            secs_between(&start, &run.updated_at)
+        } else {
+            secs_between(&start, &now_rfc3339())
+        },
+        updated_at: run.updated_at.clone(),
+        url: run.html_url.clone(),
+        trigger: Some(trigger(run, me)),
+    }
 }
 
 /// All repos the token can see, for the picker. Called only when the picker opens.

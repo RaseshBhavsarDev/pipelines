@@ -1,4 +1,4 @@
-export type Status = "passed" | "failed" | "running" | "canceled" | "skipped" | "manual";
+export type Status = "passed" | "failed" | "running" | "canceled" | "skipped" | "manual" | "pending";
 export type Provider = "github" | "gitlab";
 
 export interface HistoryItem {
@@ -35,7 +35,33 @@ export interface Repo {
   webUrl: string;
   defaultBranch: string | null;
   branches: Branch[];
+  /** Pipelines view only: newest first, up to 5. */
+  pipelines: Pipeline[];
 }
+
+export interface Stage {
+  name: string;
+  status: Status;
+  jobs: number;
+  failedJob: string | null;
+  durationSecs: number | null;
+}
+
+export interface Pipeline {
+  id: string;
+  number: string;
+  workflow: string | null;
+  status: Status;
+  branch: string;
+  commitMessage: string;
+  stages: Stage[];
+  durationSecs: number | null;
+  updatedAt: string;
+  url: string;
+  trigger: Trigger | null;
+}
+
+export type CardMode = "branches" | "pipelines";
 
 export interface FetchResult {
   repos: Repo[];
@@ -52,6 +78,8 @@ export interface Account {
   provider: Provider;
   /** GitLab only: https://gitlab.com or a self-hosted server. */
   baseUrl?: string;
+  /** Sent to the backend: fetch pipelines with stages instead of branches. */
+  pipelinesView?: boolean;
   /** Repos picked in the repo picker. Nothing is fetched until at least one is picked. */
   repos?: WatchedRepo[];
   /** How many repos the token could see the last time the picker loaded. */

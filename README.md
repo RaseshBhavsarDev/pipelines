@@ -18,6 +18,7 @@
 
 ## Features
 - **GitHub Actions and GitLab CI together**, on gitlab.com or a self-hosted server
+- **Two views, one toggle**: Branches (the last 5 active branches per repo) or Pipelines (the last 5 pipelines per repo with every stage in order)
 - **One row per branch**: status, current stage or commit message, who triggered it, duration, the last 5 runs and how long ago
 - **Filters** for Failing, Running, Passing and Triggered by me, plus search, favorites and per-account sources
 - **Watch only what you pick**: choose repos per account in a searchable picker, so refreshes stay fast and clear of API rate limits

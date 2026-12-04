@@ -37,7 +37,7 @@ fn read_token(account_id: &str) -> Option<String> {
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent("Pipelines-macOS/0.5")
+        .user_agent("Pipelines-macOS/0.6")
         .https_only(false) // self-hosted GitLab may be plain http on a LAN
         // Never follow a redirect to another host: the GitLab token travels in a
         // custom header that reqwest would otherwise forward.

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, inTauri } from "./api";
-import type { Account, Branch, FetchResult, Repo, Status, Trigger } from "./types";
+import type { Account, Branch, CardMode, FetchResult, Pipeline, Repo, Status, Trigger } from "./types";
 import { Accounts, REFRESH_OPTIONS, fmtInterval } from "./Accounts";
 import { RepoPicker } from "./RepoPicker";
 import { UpdateBanner, UpdateSettings, UpdateSheet, useUpdater } from "./Updates";
@@ -51,7 +51,11 @@ const STATUS_LABEL: Record<Status, string> = {
   canceled: "Canceled",
   skipped: "Skipped",
   manual: "Manual",
+  pending: "Pending",
 };
+
+/** The status a repo is filed under in the Pipelines view: its latest pipeline's. */
+const repoStatus = (r: Repo): Status | undefined => r.pipelines[0]?.status;
 
 const matchesView = (b: Branch, v: View) =>
   v === "failing"
@@ -134,6 +138,11 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [hidden, setHidden] = useState(document.hidden);
   const [showAbout, setShowAbout] = useState(previewParams.has("about"));
+  const [cardMode, setCardModeState] = useState<CardMode>(
+    () => (previewParams.get("mode") as CardMode) || LS.get<CardMode>("cardMode", "branches"),
+  );
+  const cardModeRef = useRef(cardMode);
+  cardModeRef.current = cardMode;
   const updater = useUpdater();
   // Account id whose repo picker is open.
   const [pickerFor, setPickerFor] = useState<string | null>(previewParams.get("picker"));
@@ -161,16 +170,19 @@ export default function App() {
     inFlight.current = true;
     setLoading(true);
     try {
-      const res = await api.fetchPipelines(accountsRef.current);
+      const mode = cardModeRef.current;
+      const res = await api.fetchPipelines(accountsRef.current.map((a) => ({ ...a, pipelinesView: mode === "pipelines" })));
+      if (mode !== cardModeRef.current) return; // switched views mid-fetch; the new view refetches
       backoff.current = res.rateLimited ? Math.min(backoff.current * 2, 16) : 1;
       // Keep the previous repos object when nothing changed so cards don't re-render.
       setData((prev) =>
         prev && JSON.stringify(prev.repos) === JSON.stringify(res.repos) ? { ...res, repos: prev.repos } : res,
       );
       setError(null);
-      const all = res.repos.flatMap((r) => r.branches);
-      const failing = all.filter((b) => b.status === "failed").length;
-      const running = all.filter((b) => b.status === "running").length;
+      const all: Status[] =
+        mode === "pipelines" ? res.repos.flatMap((r) => (repoStatus(r) ? [repoStatus(r)!] : [])) : res.repos.flatMap((r) => r.branches.map((b) => b.status));
+      const failing = all.filter((s) => s === "failed").length;
+      const running = all.filter((s) => s === "running").length;
       if (lastTray.current !== `${failing}/${running}`) {
         lastTray.current = `${failing}/${running}`;
         await api.setTrayStatus(failing, running);
@@ -261,39 +273,70 @@ export default function App() {
   }, [refresh]);
 
   const repos = data?.repos ?? [];
-  const allBranches = repos.flatMap((r) => r.branches);
+  const pipeMode = cardMode === "pipelines";
+  // Branches view counts branches; Pipelines view counts each repo's latest pipeline.
+  const units: { status?: Status; mine: boolean }[] = pipeMode
+    ? repos.filter((r) => r.pipelines.length).map((r) => ({ status: repoStatus(r), mine: r.pipelines.some((p) => p.trigger?.isMe) }))
+    : repos.flatMap((r) => r.branches.map((b) => ({ status: b.status, mine: !!b.trigger?.isMe })));
   const counts = {
-    all: allBranches.length,
-    failing: allBranches.filter((b) => b.status === "failed").length,
-    running: allBranches.filter((b) => b.status === "running").length,
-    passing: allBranches.filter((b) => b.status === "passed").length,
-    mine: allBranches.filter((b) => b.trigger?.isMe).length,
+    all: units.length,
+    failing: units.filter((u) => u.status === "failed").length,
+    running: units.filter((u) => u.status === "running").length,
+    passing: units.filter((u) => u.status === "passed").length,
+    mine: units.filter((u) => u.mine).length,
     favorites: repos.filter((r) => favorites.includes(r.id)).length,
   };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out: { repo: Repo; branches: Branch[] }[] = [];
+    const out: { repo: Repo; branches: Branch[]; pipelines: Pipeline[] }[] = [];
     for (const repo of repos) {
       if (source && repo.accountId !== source) continue;
       if (view === "favorites" && !favorites.includes(repo.id)) continue;
       const repoHit = !q || repo.name.toLowerCase().includes(q);
+      if (pipeMode) {
+        const st = repoStatus(repo);
+        if (!st) continue;
+        if (view === "failing" && st !== "failed") continue;
+        if (view === "running" && st !== "running") continue;
+        if (view === "passing" && st !== "passed") continue;
+        const pipelines = repo.pipelines.filter(
+          (p) =>
+            (view !== "mine" || p.trigger?.isMe) &&
+            (repoHit || p.branch.toLowerCase().includes(q) || p.commitMessage.toLowerCase().includes(q)),
+        );
+        if (pipelines.length)
+          out.push({ repo, branches: [], pipelines: pipelines.length === repo.pipelines.length ? repo.pipelines : pipelines });
+        continue;
+      }
       const branches = repo.branches.filter(
         (b) =>
           matchesView(b, view) &&
           (repoHit || b.name.toLowerCase().includes(q) || b.commitMessage.toLowerCase().includes(q)),
       );
       // Reuse the original array when nothing was filtered out, so memoised cards can skip rendering.
-      if (branches.length) out.push({ repo, branches: branches.length === repo.branches.length ? repo.branches : branches });
+      if (branches.length)
+        out.push({ repo, branches: branches.length === repo.branches.length ? repo.branches : branches, pipelines: [] });
     }
     // Favorites float to the top, then repos with failures.
     return out.sort((a, b) => {
       const fa = +favorites.includes(a.repo.id), fb = +favorites.includes(b.repo.id);
       if (fa !== fb) return fb - fa;
-      const xa = +a.branches.some((x) => x.status === "failed"), xb = +b.branches.some((x) => x.status === "failed");
-      return xb - xa;
+      const failed = (e: (typeof out)[number]) =>
+        +(pipeMode ? repoStatus(e.repo) === "failed" : e.branches.some((x) => x.status === "failed"));
+      return failed(b) - failed(a);
     });
-  }, [repos, view, source, query, favorites]);
+  }, [repos, view, source, query, favorites, pipeMode]);
+
+  const setCardMode = (m: CardMode) => {
+    if (m === cardMode) return;
+    LS.set("cardMode", m);
+    cardModeRef.current = m;
+    setCardModeState(m);
+    setData(null); // the other view needs different data
+    inFlight.current = false;
+    refresh();
+  };
 
   const toggleFav = useCallback(
     (id: string) => setFavorites((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id])),
@@ -401,6 +444,16 @@ export default function App() {
               ? "Accounts"
               : { all: "All Pipelines", failing: "Failing", running: "Running", passing: "Passing", mine: "Triggered by Me", favorites: "Favorites" }[view]}
             {sourceName && view !== "accounts" && <span className="toolbar-sub"> · {sourceName}</span>}
+            {view !== "accounts" && (
+              <div className="seg view-toggle" role="tablist" aria-label="Card contents">
+                <button className={cardMode === "branches" ? "on" : ""} onClick={() => setCardMode("branches")} title="Last 5 active branches per repo">
+                  Branches
+                </button>
+                <button className={cardMode === "pipelines" ? "on" : ""} onClick={() => setCardMode("pipelines")} title="Last 5 pipelines per repo, with stages">
+                  Pipelines
+                </button>
+              </div>
+            )}
           </div>
           <div className="toolbar-right">
             <div className="search">
@@ -462,9 +515,9 @@ export default function App() {
               ))}
 
               <section className="tiles">
-                <Tile label="Failing" value={counts.failing} tone="red" icon="x-circle" onClick={() => setView("failing")} />
-                <Tile label="Running" value={counts.running} tone="amber" icon="spinner" onClick={() => setView("running")} />
-                <Tile label="Passing" value={counts.passing} tone="green" icon="check-circle" onClick={() => setView("passing")} />
+                <Tile label="Failing" value={counts.failing} tone="red" icon="x-circle" unit={pipeMode} onClick={() => setView("failing")} />
+                <Tile label="Running" value={counts.running} tone="amber" icon="spinner" unit={pipeMode} onClick={() => setView("running")} />
+                <Tile label="Passing" value={counts.passing} tone="green" icon="check-circle" unit={pipeMode} onClick={() => setView("passing")} />
                 <div className="tile">
                   <div className="tile-top">
                     <span className="tile-label">7-day success</span>
@@ -509,11 +562,12 @@ export default function App() {
                 />
               ) : (
                 <section className="repos">
-                  {visible.map(({ repo, branches }) => (
+                  {visible.map(({ repo, branches, pipelines }) => (
                     <RepoCard
                       key={repo.id}
                       repo={repo}
                       branches={branches}
+                      pipelines={pipeMode ? pipelines : null}
                       now={now}
                       fav={favorites.includes(repo.id)}
                       showLabel={multiAccount}
@@ -550,7 +604,22 @@ function About({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Tile({ label, value, tone, icon, onClick }: { label: string; value: number; tone: string; icon: string; onClick: () => void }) {
+function Tile({
+  label,
+  value,
+  tone,
+  icon,
+  unit,
+  onClick,
+}: {
+  label: string;
+  value: number;
+  tone: string;
+  icon: string;
+  /** true: Pipelines view, where each repo's latest pipeline is counted. */
+  unit: boolean;
+  onClick: () => void;
+}) {
   return (
     <button className={`tile tile-btn ${value > 0 ? `tile-${tone}` : ""}`} onClick={onClick}>
       <div className="tile-top">
@@ -558,7 +627,7 @@ function Tile({ label, value, tone, icon, onClick }: { label: string; value: num
         <Icon name={icon} className={`tone-${tone}`} />
       </div>
       <div className="tile-value">{value}</div>
-      <div className="tile-foot">{value === 1 ? "branch" : "branches"}</div>
+      <div className="tile-foot">{unit ? (value === 1 ? "latest pipeline" : "latest pipelines") : value === 1 ? "branch" : "branches"}</div>
     </button>
   );
 }
@@ -580,6 +649,7 @@ function Empty({ title, body, action }: { title: string; body: string; action?: 
 const RepoCard = memo(function RepoCard({
   repo,
   branches,
+  pipelines,
   now,
   fav,
   showLabel,
@@ -587,6 +657,8 @@ const RepoCard = memo(function RepoCard({
 }: {
   repo: Repo;
   branches: Branch[];
+  /** Set in the Pipelines view: rows are pipelines with stages instead of branches. */
+  pipelines: Pipeline[] | null;
   now: number;
   fav: boolean;
   showLabel: boolean;
@@ -609,11 +681,19 @@ const RepoCard = memo(function RepoCard({
           {providerName}
           {showLabel && <span className="tag-label">· {repo.accountLabel}</span>}
         </span>
+        {pipelines && <span className="card-note">Last {repo.pipelines.length} pipelines</span>}
         <div className="card-head-spacer" />
         <button className="link" onClick={() => api.openUrl(repo.webUrl)}>
           Open in {providerName} <Icon name="arrow-up-right" />
         </button>
       </header>
+      {pipelines ? (
+        <div className="rows">
+          {pipelines.map((p) => (
+            <PipelineRow key={p.id} p={p} now={now} />
+          ))}
+        </div>
+      ) : (
       <div className="rows">
         {branches.map((b) => (
           <div key={b.name} className="row" onDoubleClick={() => api.openUrl(b.url)} title="Double-click to open this run">
@@ -666,6 +746,76 @@ const RepoCard = memo(function RepoCard({
           </div>
         ))}
       </div>
+      )}
     </article>
   );
 });
+
+const STAGE_ICON: Record<Status, string> = {
+  passed: "✓",
+  failed: "✕",
+  running: "●",
+  pending: "○",
+  skipped: "–",
+  canceled: "–",
+  manual: "▸",
+};
+
+function stageTip(s: { name: string; status: Status; jobs: number; failedJob: string | null; durationSecs: number | null }): string {
+  const parts = [`${s.name}: ${STATUS_LABEL[s.status]}`, `${s.jobs} job${s.jobs === 1 ? "" : "s"}`];
+  if (s.durationSecs != null) parts.push(fmtDuration(s.durationSecs));
+  if (s.failedJob) parts.push(`failed: ${s.failedJob}`);
+  return parts.join(" · ");
+}
+
+function PipelineRow({ p, now }: { p: Pipeline; now: number }) {
+  return (
+    <div className="prow" onDoubleClick={() => api.openUrl(p.url)} title="Double-click to open this run">
+      <div>
+        <span className={`status status-${p.status}`}>
+          <span className="status-dot" />
+          {STATUS_LABEL[p.status]}
+        </span>
+      </div>
+      <div className="pnum" title={p.workflow ?? undefined}>
+        {p.number}
+      </div>
+      <div className="col-branch">
+        <span className="branch-chip" title={p.branch}>
+          <Icon name="branch" />
+          <span className="branch-name">{p.branch}</span>
+        </span>
+      </div>
+      <div className="pmid">
+        <span className="commit" title={p.commitMessage}>
+          {p.workflow && <span className="pwf">{p.workflow}</span>}
+          {p.commitMessage || "—"}
+        </span>
+        <span className="track">
+          {p.stages.map((s, i) => (
+            <span key={s.name} className="track-item">
+              {i > 0 && <span className="sp-arr">›</span>}
+              <button className={`sp sp-${s.status}`} title={stageTip(s)} onClick={() => api.openUrl(p.url)}>
+                <b>{STAGE_ICON[s.status]}</b>
+                {s.name}
+              </button>
+            </span>
+          ))}
+        </span>
+      </div>
+      <TriggerCell t={p.trigger} commit={p.commitMessage} />
+      <div className="col-duration">
+        {p.durationSecs != null && (
+          <>
+            <Icon name="clock" />
+            {fmtDuration(p.durationSecs)}
+          </>
+        )}
+      </div>
+      <div className="col-time">{timeAgo(p.updatedAt, now)}</div>
+      <button className="row-open" onClick={() => api.openUrl(p.url)} title="Open run">
+        <Icon name="chevron" />
+      </button>
+    </div>
+  );
+}

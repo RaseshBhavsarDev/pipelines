@@ -59,7 +59,116 @@ pub struct Repo {
     pub web_url: String,
     pub default_branch: Option<String>,
     pub branches: Vec<Branch>,
+    /// Pipelines view: the last few pipelines on any branch, newest first.
+    pub pipelines: Vec<Pipeline>,
 }
+
+/// One pipeline (GitHub workflow run / GitLab pipeline) with its stages in order.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Pipeline {
+    pub id: String,
+    /// "#2184"
+    pub number: String,
+    /// GitHub workflow name; None for GitLab.
+    pub workflow: Option<String>,
+    pub status: State,
+    pub branch: String,
+    pub commit_message: String,
+    pub stages: Vec<Stage>,
+    pub duration_secs: Option<i64>,
+    pub updated_at: String,
+    pub url: String,
+    pub trigger: Option<Trigger>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Stage {
+    pub name: String,
+    /// passed | failed | running | pending | skipped | canceled | manual
+    pub status: State,
+    pub jobs: u32,
+    /// Name of the first failing job, if any.
+    pub failed_job: Option<String>,
+    pub duration_secs: Option<i64>,
+}
+
+/// Status of a stage from the states of its jobs.
+pub fn stage_state(states: &[State]) -> State {
+    let any = |x: &str| states.iter().any(|s| *s == x);
+    if any("failed") {
+        "failed"
+    } else if any("running") || (any("pending") && any("passed")) {
+        "running"
+    } else if any("pending") {
+        "pending"
+    } else if any("passed") {
+        "passed"
+    } else if any("canceled") {
+        "canceled"
+    } else if any("manual") {
+        "manual"
+    } else {
+        "skipped"
+    }
+}
+
+/// Stages for the Pipelines view are a small set of jobs grouped in first-seen order.
+pub struct StageAcc {
+    pub name: String,
+    pub states: Vec<State>,
+    pub failed_job: Option<String>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+}
+
+impl StageAcc {
+    pub fn finish(self) -> Stage {
+        Stage {
+            status: stage_state(&self.states),
+            jobs: self.states.len() as u32,
+            failed_job: self.failed_job,
+            duration_secs: match (&self.start, &self.end) {
+                (Some(a), Some(b)) => secs_between(a, b),
+                _ => None,
+            },
+            name: self.name,
+        }
+    }
+}
+
+pub fn group_stages<I: IntoIterator<Item = (String, State, String, Option<String>, Option<String>)>>(jobs: I) -> Vec<Stage> {
+    // (stage name, job state, job name, started_at, finished_at)
+    let mut out: Vec<StageAcc> = vec![];
+    for (stage, st, job, start, end) in jobs {
+        let acc = match out.iter_mut().position(|a| a.name == stage) {
+            Some(i) => &mut out[i],
+            None => {
+                out.push(StageAcc { name: stage, states: vec![], failed_job: None, start: None, end: None });
+                out.last_mut().unwrap()
+            }
+        };
+        if st == "failed" && acc.failed_job.is_none() {
+            acc.failed_job = Some(job);
+        }
+        acc.states.push(st);
+        if let Some(s) = start {
+            if acc.start.as_ref().map_or(true, |x| &s < x) {
+                acc.start = Some(s);
+            }
+        }
+        if let Some(e) = end {
+            if acc.end.as_ref().map_or(true, |x| &e > x) {
+                acc.end = Some(e);
+            }
+        }
+    }
+    out.into_iter().map(StageAcc::finish).collect()
+}
+
+/// How many pipelines the Pipelines view shows per repo.
+pub const PIPELINES_SHOWN: usize = 5;
 
 #[derive(Default, Debug)]
 pub struct ProviderResult {
@@ -133,6 +242,9 @@ pub struct Account {
     pub label: String,
     pub provider: String,
     pub base_url: Option<String>,
+    /// true when the UI shows the Pipelines view (fetch pipelines with stages instead of branches).
+    #[serde(default)]
+    pub pipelines_view: bool,
     /// Repos the user picked to watch. Nothing is fetched for an account without picks.
     #[serde(default)]
     pub repos: Vec<WatchedRepo>,

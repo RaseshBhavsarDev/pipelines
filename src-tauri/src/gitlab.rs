@@ -15,6 +15,7 @@ struct GlProject {
 #[derive(Deserialize, Clone)]
 struct GlPipeline {
     id: u64,
+    iid: Option<u64>,
     sha: String,
     #[serde(rename = "ref")]
     git_ref: String,
@@ -46,8 +47,14 @@ struct GlCommit {
 
 #[derive(Deserialize)]
 struct GlJob {
+    #[serde(default)]
+    id: u64,
     name: String,
     stage: String,
+    #[serde(default)]
+    status: String,
+    started_at: Option<String>,
+    finished_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +135,28 @@ async fn fetch_project(
                 _ => {}
             }
         }
+    }
+
+    if acct.pipelines_view {
+        let mut pipelines = vec![];
+        for pl in pipes.iter().take(PIPELINES_SHOWN) {
+            pipelines.push(pipeline(client, api, token, p.id, pl, me).await);
+        }
+        return Ok((
+            Some(Repo {
+                id: format!("gitlab:{}:{}", host_of(api), p.path_with_namespace),
+                name: p.path_with_namespace,
+                provider: "gitlab",
+                account_id: acct.id.clone(),
+                account_label: acct.label.clone(),
+                web_url: p.web_url,
+                default_branch: p.default_branch,
+                branches: vec![],
+                pipelines,
+            }),
+            total,
+            passed,
+        ));
     }
 
     let mut order: Vec<String> = vec![];
@@ -262,6 +291,7 @@ async fn fetch_project(
             web_url: p.web_url,
             default_branch: p.default_branch,
             branches,
+            pipelines: vec![],
         }),
         total,
         passed,
@@ -356,4 +386,92 @@ pub async fn fetch(
         }
     }
     out
+}
+
+fn trigger_for(d: &GlPipelineDetail, commit_message: &str, sha: &str, me: Option<&str>) -> Trigger {
+    let action = match d.source.as_deref() {
+        Some("schedule") => "scheduled",
+        Some("web") => "manual",
+        Some("merge_request_event") => "PR",
+        Some("api") | Some("trigger") | Some("pipeline") | Some("parent_pipeline") => "API",
+        Some("push") if commit_message.starts_with("Merge branch") || commit_message.starts_with("Merge pull request") => "merged",
+        Some("push") => "pushed",
+        _ => "triggered",
+    };
+    let user = d.user.as_ref().filter(|_| action != "scheduled");
+    Trigger {
+        username: user.map(|u| u.username.clone()),
+        name: user.and_then(|u| u.name.clone()),
+        action,
+        short_sha: short_sha(sha),
+        is_me: same_user(user.map(|u| u.username.as_str()), me),
+    }
+}
+
+fn job_state(s: &str) -> State {
+    match s {
+        "success" => "passed",
+        "failed" => "failed",
+        "running" => "running",
+        "canceled" | "canceling" => "canceled",
+        "skipped" => "skipped",
+        "manual" => "manual",
+        _ => "pending", // created, pending, preparing, scheduled, waiting_for_resource
+    }
+}
+
+/// One pipeline with its stages. Finished pipelines are cached until they're retried.
+async fn pipeline(
+    client: &reqwest::Client,
+    api: &str,
+    token: &str,
+    project: u64,
+    pl: &GlPipeline,
+    me: Option<&str>,
+) -> Pipeline {
+    let auth = http::Auth::GitLab(token);
+    let finished = is_finished(&pl.status);
+    let tag = if finished { format!("#u={}", pl.updated_at) } else { String::new() };
+    let detail: Option<GlPipelineDetail> =
+        http::get_json(client, &auth, &format!("{api}/projects/{project}/pipelines/{}{tag}", pl.id), finished)
+            .await
+            .ok();
+    let commit: Option<GlCommit> =
+        http::get_json(client, &auth, &format!("{api}/projects/{project}/repository/commits/{}", pl.sha), true)
+            .await
+            .ok();
+    let commit_message = commit.and_then(|c| c.title.or(c.message)).map(|m| first_line(&m)).unwrap_or_default();
+    let mut jobs: Vec<GlJob> = http::get_json(
+        client,
+        &auth,
+        &format!("{api}/projects/{project}/pipelines/{}/jobs?per_page=100&include_retried=false{tag}", pl.id),
+        finished,
+    )
+    .await
+    .unwrap_or_default();
+    // GitLab lists jobs newest first; creation order follows the stage order.
+    jobs.sort_by_key(|j| j.id);
+    let stages = group_stages(jobs.into_iter().map(|j| {
+        let st = job_state(&j.status);
+        (j.stage, st, j.name, j.started_at, j.finished_at)
+    }));
+    let status = state(&pl.status);
+    let duration = match (&detail, status) {
+        (Some(d), "running") => d.started_at.as_deref().and_then(|s| secs_between(s, &now_rfc3339())),
+        (Some(d), _) => d.duration.map(|x| x as i64),
+        _ => None,
+    };
+    Pipeline {
+        id: pl.id.to_string(),
+        number: format!("#{}", pl.iid.unwrap_or(pl.id)),
+        workflow: None,
+        status,
+        branch: pl.git_ref.clone(),
+        trigger: detail.as_ref().map(|d| trigger_for(d, &commit_message, &pl.sha, me)),
+        commit_message,
+        stages,
+        duration_secs: duration,
+        updated_at: pl.updated_at.clone(),
+        url: pl.web_url.clone(),
+    }
 }
