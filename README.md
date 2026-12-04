@@ -23,6 +23,7 @@
 - **Watch only what you pick**: choose repos per account in a searchable picker, so refreshes stay fast and clear of API rate limits
 - **Multiple accounts** at once, e.g. Personal and Work on both GitHub and GitLab
 - **Menu bar alert**: the icon turns red with a count when any branch's latest pipeline fails
+- **Optional in-app updates**: a quiet banner when a new version is out; install with one click, remind me later, or skip that version. Daily check can be turned off
 - **Private**: tokens are stored only in the macOS Keychain and sent only to GitHub or your GitLab server
 - **Lightweight**: about 30 MB of memory and near-zero CPU when idle; refresh from every 15 seconds with ETag caching and rate-limit backoff
 
@@ -31,13 +32,20 @@
 | ![Light mode](docs/img/light.png) | ![Accounts](docs/img/accounts-light.png) | ![Repo picker](docs/img/picker.png) |
 
 ## Install
-Download the `.dmg` from [Releases](../../releases), open it and drag Pipelines to Applications. The app isn't signed, so the first time right-click it and choose **Open**. Apple Silicon only for now.
+Download the `.dmg` from [Releases](../../releases), open it and drag Pipelines to Applications. The app isn't signed by Apple, so the first time right-click it and choose **Open**. Apple Silicon only for now.
+
+From 0.5.0 on, you only download once: new versions show up inside the app (Pipelines › Check for Updates…), and nothing installs until you press Install. Updates are signed, and the app refuses any update not signed with the project's key.
 
 ## Setup
 
 1. In **Accounts**, add any number of GitHub and GitLab accounts (e.g. Personal, Work). GitHub: classic token with `repo` + `workflow`, or fine-grained with Actions + Metadata read. GitLab: server URL + token with `read_api`. Tokens live only in the macOS Keychain (service `dev.rasesh.pipelines`, one item per account); labels and server URLs are kept in the app's local storage.
    Auto refresh: 15s to 10m (default 30s). Hidden window polls at most every 2 minutes; rate limits double the wait (up to 16x). Requests use ETags, so unchanged GitHub data doesn't use up the rate limit.
 2. The menu bar icon turns red with a count when any branch's latest pipeline fails. Closing the window keeps it running in the menu bar; quit from the menu bar icon.
+
+## Release (maintainer)
+1. Bump `version` in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
+2. Write `release-notes/<version>.md` (shown in the in-app update sheet and on GitHub).
+3. Commit, then run `npm run release`. It asks for the update-signing key password (`~/.tauri/pipelines.key`), builds, signs, and publishes the `.dmg`, `Pipelines.app.tar.gz` and `latest.json` to a GitHub release. Installed apps pick it up from `releases/latest/download/latest.json`.
 
 ## Build
 ```
