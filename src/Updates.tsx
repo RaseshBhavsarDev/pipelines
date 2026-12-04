@@ -36,9 +36,10 @@ async function checkForUpdate(): Promise<UpdateInfo | null> {
     // Browser preview: pretend an update exists only when asked to (?update) for screenshots.
     if (!new URLSearchParams(location.search).has("update")) return null;
     return {
-      version: "0.5.1",
+      version: "0.6.1",
       currentVersion: __APP_VERSION__,
-      notes: "- macOS notifications when a pipeline fails or recovers\n- Faster GitLab refresh for large groups\n- Fixed: branch names with slashes in links",
+      notes:
+        "- New: Branches or Pipelines. Flip each repo card between its last 5 branches and its last 5 pipelines, with every stage in order\n- Stage chips show **build › test › deploy** in colour; hover one for its jobs, time and the job that failed\n- In the Pipelines view, Failing / Running / Passing go by each repo's latest pipeline\n- The app remembers the view you used last\n- Finished pipelines are cached, so the `Pipelines` view adds very few API calls",
       date: new Date().toISOString(),
       install: async () => {},
     };
@@ -191,29 +192,55 @@ export function UpdateBanner({ u }: { u: Updater }) {
   );
 }
 
-function Notes({ text }: { text: string }) {
+/** **bold** and `code` in release notes, rendered as elements (never as HTML). */
+function Inline({ text }: { text: string }) {
+  const parts = text.split(/(\*\*.+?\*\*|`.+?`)/g).filter(Boolean);
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.startsWith("**") && p.endsWith("**") ? (
+          <b key={i}>{p.slice(2, -2)}</b>
+        ) : p.startsWith("`") && p.endsWith("`") ? (
+          <code key={i}>{p.slice(1, -1)}</code>
+        ) : (
+          <span key={i}>{p}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Bullets become items, other lines a closing note; the first item becomes the headline card. */
+function parseNotes(text: string) {
   const lines = text
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));
-  if (!lines.length) return null;
-  return (
-    <div className="update-notes">
-      <b>What's new</b>
-      <ul>
-        {lines.map((l, i) => (
-          <li key={i}>{l.replace(/^[-*•]\s*/, "").replace(/\*\*/g, "")}</li>
-        ))}
-      </ul>
-    </div>
-  );
+  const isItem = (l: string) => /^[-*•]\s/.test(l);
+  const items = lines.filter(isItem).map((l) => l.replace(/^[-*•]\s*/, ""));
+  const paras = lines.filter((l) => !isItem(l));
+  let hero: { t: string; d: string } | null = null;
+  if (items.length) {
+    const first = items.shift()!.replace(/^New:\s*/i, "");
+    const m = first.match(/^(.{2,48}?)[:.]\s+(.*)$/);
+    hero = m ? { t: m[1].trim(), d: m[2].charAt(0).toUpperCase() + m[2].slice(1) } : { t: first, d: "" };
+  }
+  return { hero, items, paras };
 }
 
 const mb = (n: number) => `${(n / 1_048_576).toFixed(1)} MB`;
+const SHOW = 3;
+
+function releasedOn(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? "" : ` · released ${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
+}
 
 export function UpdateSheet({ u }: { u: Updater }) {
   const [progress, setProgress] = useState<{ done: number; total: number | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   if (!u.sheet) return null;
   const close = () => !progress && u.setSheet(null);
 
@@ -229,71 +256,160 @@ export function UpdateSheet({ u }: { u: Updater }) {
     }
   };
 
-  return (
-    <div className="about-backdrop" onClick={close}>
-      <div className="update-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Software update">
-        <div className="update-head">
-          <img src={appIcon} alt="" width={52} height={52} />
-          <div>
-            {u.sheet === "update" && u.update ? (
-              <>
-                <b>A new version of Pipelines is available</b>
-                <div className="picker-sub">
-                  Version {u.update.version} · you have {u.update.currentVersion}
-                </div>
-              </>
-            ) : u.sheet === "uptodate" ? (
-              <>
-                <b>You're up to date</b>
-                <div className="picker-sub">Pipelines {__APP_VERSION__} is the latest version.</div>
-              </>
-            ) : (
-              <>
-                <b>Couldn't check for updates</b>
-                <div className="picker-sub acct-msg err">{u.checkError}</div>
-              </>
-            )}
+  const head = (title: string, sub: string) => (
+    <div className="us-head">
+      <img src={appIcon} alt="" />
+      <div>
+        <div className="us-title">{title}</div>
+        <div className="us-sub">{sub}</div>
+      </div>
+    </div>
+  );
+  const autoBox = (
+    <label className="us-auto">
+      <input type="checkbox" checked={u.autoCheck} onChange={(e) => u.setAutoCheck(e.target.checked)} /> Check for updates
+      automatically, once a day
+    </label>
+  );
+
+  let content;
+  if (u.sheet === "uptodate") {
+    content = (
+      <>
+        {head("You’re up to date", `Pipelines ${__APP_VERSION__} is the latest version.`)}
+        <div className="us-foot">
+          <div className="us-row">
+            {autoBox}
+            <span className="us-sp" />
+            <button className="us-btn primary" onClick={() => u.setSheet(null)} autoFocus>
+              OK
+            </button>
           </div>
         </div>
-
-        {u.sheet === "update" && u.update && (
-          <>
-            <Notes text={u.update.notes} />
-            {progress && (
-              <div className="update-progress">
-                <span className="picker-sub">{progress.total && progress.done >= progress.total ? "Installing…" : "Downloading…"}</span>
-                <span className="meter-mini wide">
-                  <span style={{ width: progress.total ? `${Math.min(100, (progress.done / progress.total) * 100)}%` : "30%" }} />
-                </span>
-                <span className="picker-sub">
+      </>
+    );
+  } else if (u.sheet === "error" || !u.update) {
+    content = (
+      <>
+        {head("Couldn’t check for updates", "Pipelines will try again tomorrow.")}
+        <div className="us-body">
+          <div className="us-err">{u.checkError}</div>
+        </div>
+        <div className="us-foot">
+          <div className="us-row">
+            {autoBox}
+            <span className="us-sp" />
+            <button className="us-btn" onClick={u.checkNow} disabled={u.checking}>
+              Try again
+            </button>
+            <button className="us-btn primary" onClick={() => u.setSheet(null)} autoFocus>
+              OK
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  } else {
+    const up = u.update;
+    const p = parseNotes(up.notes);
+    const shown = open ? p.items : p.items.slice(0, SHOW);
+    const hidden = p.items.length - shown.length;
+    const pct = progress?.total ? Math.min(100, (progress.done / progress.total) * 100) : 0;
+    content = (
+      <>
+        {head(`Pipelines ${up.version} is available`, `You have ${up.currentVersion}${releasedOn(up.date)}`)}
+        <div className="us-body">
+          {p.hero && (
+            <div className="us-hero">
+              <span className="ic" aria-hidden="true">
+                ✦
+              </span>
+              <div className="t">
+                <Inline text={p.hero.t} />
+                <span className="us-pill">New</span>
+              </div>
+              {p.hero.d && (
+                <div className="d">
+                  <Inline text={p.hero.d} />
+                </div>
+              )}
+            </div>
+          )}
+          {p.items.length > 0 && (
+            <>
+              <div className="us-lbl">Also in this update</div>
+              <ul className="us-items">
+                {shown.map((it, i) => (
+                  <li key={i}>
+                    <Inline text={it} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {hidden > 0 ? (
+            <button className="us-more" onClick={() => setOpen(true)}>
+              Show {hidden} more
+            </button>
+          ) : open && p.items.length > SHOW ? (
+            <button className="us-more" onClick={() => setOpen(false)}>
+              Show less
+            </button>
+          ) : null}
+          {p.paras.map((x, i) => (
+            <p key={i} className="us-note">
+              <Inline text={x} />
+            </p>
+          ))}
+          {error && <div className="us-err">Update failed: {error}</div>}
+        </div>
+        {progress ? (
+          <div className="us-foot">
+            <div className="us-prog">
+              <div className="us-row">
+                <span>{progress.total && progress.done >= progress.total ? "Installing…" : "Downloading…"}</span>
+                <span className="us-sp" />
+                <span>
                   {mb(progress.done)}
                   {progress.total ? ` of ${mb(progress.total)}` : ""}
                 </span>
               </div>
-            )}
-            {error && <div className="acct-msg err">Update failed: {error}</div>}
-            <div className="update-actions">
-              <button className="btn" onClick={u.skip} disabled={!!progress}>
-                Skip this version
-              </button>
-              <span className="card-head-spacer" />
-              <button className="btn" onClick={u.later} disabled={!!progress}>
-                Remind me later
-              </button>
-              <button className="btn primary" onClick={install} disabled={!!progress}>
+              <div className="us-meter">
+                <span style={{ width: `${progress.total ? pct : 15}%` }} />
+              </div>
+            </div>
+            <div className="us-row">
+              <span className="us-sp" />
+              <button className="us-btn primary" disabled>
                 Install &amp; restart
               </button>
             </div>
-          </>
-        )}
-        {u.sheet !== "update" && (
-          <div className="update-actions">
-            <span className="card-head-spacer" />
-            <button className="btn primary" onClick={() => u.setSheet(null)} autoFocus>
-              OK
-            </button>
+          </div>
+        ) : (
+          <div className="us-foot">
+            {autoBox}
+            <div className="us-row">
+              <button className="us-btn ghost" onClick={u.skip}>
+                Skip this version
+              </button>
+              <span className="us-sp" />
+              <button className="us-btn" onClick={u.later}>
+                Later
+              </button>
+              <button className="us-btn primary" onClick={install} autoFocus>
+                Install &amp; restart
+              </button>
+            </div>
           </div>
         )}
+      </>
+    );
+  }
+
+  return (
+    <div className="about-backdrop" onClick={close}>
+      <div className="us-sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Software update">
+        {content}
       </div>
     </div>
   );
